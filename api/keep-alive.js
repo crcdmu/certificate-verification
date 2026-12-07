@@ -42,26 +42,8 @@ module.exports = async function handler(req, res) {
   }
 
   try {
-    // Attempt lightweight ping() RPC function first
-    let pingSuccess = false;
-    try {
-      const { error: pingError } = await supabase.rpc('ping');
-      if (!pingError) {
-        pingSuccess = true;
-      }
-    } catch {
-      pingSuccess = false;
-    }
-
-    // Fallback to table query if ping() RPC is not yet created in PostgreSQL
-    if (!pingSuccess) {
-      const { error } = await supabase
-        .from('certificates')
-        .select('id')
-        .limit(1);
-
-      if (error) throw error;
-    }
+    const { error: pingError } = await supabase.rpc('ping');
+    if (pingError) throw pingError;
 
     return res.status(200).json({
       success: true,
