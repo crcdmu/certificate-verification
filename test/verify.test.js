@@ -316,56 +316,32 @@ test('handler returns 200 on RPC lookup hit and 404 on RPC lookup miss', async (
   assert.equal(res404.body.message, 'Record not found.');
 });
 
-test('handler falls back to direct table lookup when get_certificate_by_hash RPC errors', async () => {
-  const makeFallbackSupabase = (singleResult) => ({
+test('handler returns 500 when get_certificate_by_hash RPC errors without falling back to direct table reads', async () => {
+  let tableReadAttempted = false;
+  const failingRpcSupabase = {
     async rpc(fnName) {
       if (fnName === 'increment_rate_limit') {
         return { data: { allowed: true, remaining: 9 }, error: null };
       }
       if (fnName === 'get_certificate_by_hash') {
-        return { data: null, error: { message: 'function not found' } };
+        return { data: null, error: { message: 'rpc failed' } };
       }
       throw new Error(`Unexpected RPC: ${fnName}`);
     },
-    from(table) {
-      assert.equal(table, 'certificates');
-      return {
-        select() { return this; },
-        eq(col, val) {
-          assert.equal(col, 'id');
-          assert.equal(val, PINNED_HASH);
-          return this;
-        },
-        async single() {
-          return singleResult;
-        }
-      };
+    from() {
+      tableReadAttempted = true;
+      throw new Error('Direct table fallback should not be called');
     }
-  });
+  };
 
-  const resHit = createMockRes();
+  const res500 = createMockRes();
   await verifyHandler(
     createMockReq({ body: { certificateId: PINNED_ID } }),
-    resHit,
-    {
-      supabase: makeFallbackSupabase({
-        data: { name: 'Fallback User', programme: 'Internship', issued_on: 'May 2026', status: 'Valid' },
-        error: null
-      }),
-      secret: TEST_SECRET
-    }
+    res500,
+    { supabase: failingRpcSupabase, secret: TEST_SECRET }
   );
-  assert.equal(resHit.statusCode, 200);
-  assert.equal(resHit.body.data.name, 'Fallback User');
-
-  const resMiss = createMockRes();
-  await verifyHandler(
-    createMockReq({ body: { certificateId: PINNED_ID } }),
-    resMiss,
-    {
-      supabase: makeFallbackSupabase({ data: null, error: { code: 'PGRST116' } }),
-      secret: TEST_SECRET
-    }
-  );
-  assert.equal(resMiss.statusCode, 404);
+  assert.equal(tableReadAttempted, false);
+  assert.equal(res500.statusCode, 500);
+  assert.equal(res500.body.success, false);
+  assert.equal(res500.body.message, 'Verification service unavailable.');
 });

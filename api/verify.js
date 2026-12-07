@@ -251,41 +251,17 @@ async function handler(req, res, deps = {}) {
     return res.status(500).json({ success: false, message: 'Verification error.' });
   }
 
-  // Dual lookup compatibility: Try get_certificate_by_hash RPC first, fallback to direct query
-  let row = null;
-  let rpcAttempted = false;
+  const { data: rpcRows, error: rpcError } = await supabase.rpc('get_certificate_by_hash', {
+    p_hash: candidateHash
+  });
 
-  try {
-    const { data: rpcRows, error: rpcError } = await supabase.rpc('get_certificate_by_hash', { 
-      p_hash: candidateHash 
-    });
-    if (!rpcError) {
-      rpcAttempted = true;
-      if (rpcRows && rpcRows.length > 0) {
-        row = rpcRows[0];
-      }
-    }
-  } catch {
-    rpcAttempted = false;
+  if (rpcError) {
+    console.error('Supabase lookup RPC error:', rpcError);
+    return res.status(500).json({ success: false, message: 'Verification service unavailable.' });
   }
 
-  // Fallback to table query if RPC is not deployed yet in PostgreSQL
-  if (!rpcAttempted) {
-    const { data: directRow, error: directError } = await supabase
-      .from('certificates')
-      .select('name, programme, issued_on, status')
-      .eq('id', candidateHash)
-      .single();
-
-    if (directError) {
-      if (directError.code === 'PGRST116') { // Postgres code for 0 rows returned
-        return res.status(404).json({ success: false, message: 'Record not found.' });
-      }
-      console.error('Supabase query error:', directError);
-      return res.status(500).json({ success: false, message: 'Verification service unavailable.' });
-    }
-    row = directRow;
-  } else if (!row) {
+  const row = rpcRows && rpcRows.length > 0 ? rpcRows[0] : null;
+  if (!row) {
     return res.status(404).json({ success: false, message: 'Record not found.' });
   }
 
