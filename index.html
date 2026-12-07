@@ -24,16 +24,7 @@
     <link rel="icon" type="image/svg+xml" href="dmu.svg">
     <link rel="canonical" href="https://verification-dmu.vercel.app/">
     <link rel="stylesheet" href="style.css">
-    <script>
-        (function() {
-            try {
-                var saved = localStorage.getItem('theme');
-                var systemDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-                var theme = saved || (systemDark ? 'dark' : 'light');
-                document.documentElement.setAttribute('data-theme', theme);
-            } catch (e) {}
-        })();
-    </script>
+    <script src="theme-init.js"></script>
 </head>
 <body>
 
