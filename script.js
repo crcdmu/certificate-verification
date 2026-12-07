@@ -935,7 +935,7 @@ function renderVerificationSuccess(studentData, certId, qrSvg) {
   if (isRecordValid) {
     document.body.classList.remove('status-invalid');
     if (headingElem) headingElem.textContent = 'Official Record Verified';
-    if (descElem) descElem.innerHTML = 'This certificate is authentic and has been<br> issued by Dhanamanjuri University.';
+    if (descElem) descElem.innerHTML = 'This credential matches an active record in the<br>CR&amp;PC verification ledger for Dhanamanjuri University.';
     if (statusValidIcon) statusValidIcon.style.display = 'block';
     if (statusInvalidIcon) statusInvalidIcon.style.display = 'none';
   } else {
@@ -946,7 +946,7 @@ function renderVerificationSuccess(studentData, certId, qrSvg) {
       const statusStrong = document.createElement('strong');
       statusStrong.textContent = rawStatus;
       descElem.appendChild(statusStrong);
-      descElem.appendChild(document.createTextNode(' in university records.'));
+      descElem.appendChild(document.createTextNode(' in CR&PC records.'));
     }
     if (statusValidIcon) statusValidIcon.style.display = 'none';
     if (statusInvalidIcon) statusInvalidIcon.style.display = 'block';
@@ -1168,7 +1168,7 @@ const LEGAL_PAGES = {
       <span class="last-updated">Last Updated: June 2026</span>
 
       <div class="disclaimer-box">
-          <p><strong>Important Disclaimer:</strong> This Certificate Verification Portal is an independent web application developed specifically as a temporary verification infrastructure for the Campus Recruitment &amp; Placement Cell (CR&amp;PC). It is not officially hosted, maintained, or directly affiliated with the central administration of Dhanamanjuri University.</p>
+          <p><strong>Important Disclaimer:</strong> This Certificate Verification Portal is an independent web application developed and managed by interns of the Campus Recruitment &amp; Placement Cell (CR&amp;PC) as temporary verification infrastructure. It is not officially hosted, maintained, or directly affiliated with the central administration of Dhanamanjuri University.</p>
       </div>
 
       <h2>1. Acceptance of Terms</h2>
