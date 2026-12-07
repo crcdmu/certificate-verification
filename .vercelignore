@@ -6,3 +6,4 @@ schema.sql
 .env*
 .git
 .DS_Store
+test/
