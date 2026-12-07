@@ -91,7 +91,7 @@
                     <li>Certificate ID enumeration attacks (guessing IDs systematically).</li>
                     <li>Attempting to bypass the security headers or rate-limiting infrastructure.</li>
                 </ul>
-                <p><strong>Note:</strong> The system actively enforces rate limiting. Exceeding the standard request threshold will result in automated, permanent IP blocks.</p>
+                <p><strong>Note:</strong> The system actively enforces rate limiting (10 requests per 60-second window per IP). Exceeding this threshold temporarily blocks further verification requests with an HTTP 429 response until the 60-second window resets; there are no permanent IP blocks.</p>
 
                 <h2>5. Limitation of Liability</h2>
                 <p>Under no circumstances shall the developers or the CR&PC be liable for any direct, indirect, incidental, or consequential damages resulting from the use or inability to use this verification service or the data provided herein.</p>

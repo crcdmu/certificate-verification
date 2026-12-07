@@ -1136,23 +1136,23 @@ const LEGAL_PAGES = {
 
       <p>The Campus Recruitment &amp; Placement Cell (CR&amp;PC) respects your privacy. This policy outlines how we handle data within our Certificate Verification Portal.</p>
 
-      <h2>1. Zero-Knowledge Data Architecture</h2>
-      <p>To ensure maximum security and student privacy, this system utilizes a strict zero-knowledge archive architecture. The backend database <strong>does not expose or store plain-text certificate details</strong> to the public internet.</p>
-      <p>Instead, queried IDs are cryptographically hashed on the server using PBKDF2 with a secret salt to safely locate matches. This prevents any reverse-engineering of student data.</p>
+      <h2>1. Hashed-Key Lookup Architecture</h2>
+      <p>To protect student records against bulk enumeration, this system stores <strong>cryptographically hashed Certificate IDs</strong> rather than plain-text IDs. Queried IDs are hashed on the server using PBKDF2-SHA-256 (100,000 iterations) with a secret salt to locate matches, and direct public table access is blocked via Row Level Security.</p>
+      <p>Candidate details shown on verification (candidate name, programme, issue date, and status) are stored in plain text in the database and are returned only when a valid matching Certificate ID is queried.</p>
 
       <h2>2. Information Collection &amp; Retention</h2>
-      <p>We believe in data minimization. When you use this portal to verify a certificate:</p>
+      <p>We aim to minimize stored data when you verify a certificate:</p>
       <ul>
-          <li><strong>No Query Logging:</strong> Queried certificate IDs are processed strictly in real-time memory to return validation results and are never saved, logged, or recorded permanently on the server.</li>
+          <li><strong>Query Handling &amp; Hosting Request Logs:</strong> Verification API requests process submitted Certificate IDs in memory to compute the lookup hash and do not write them to the database. However, opening a QR deep link (<code>?id=CRC-...</code>) places the Certificate ID in the URL query string, which can be recorded in standard hosting/edge HTTP request logs and browser history.</li>
           <li><strong>No Tracking Cookies:</strong> We do not use third-party tracking cookies or analytics platforms to monitor your behavior.</li>
       </ul>
 
       <h2>3. Security &amp; Anti-Abuse Measures</h2>
-      <p>To protect the system against enumeration attacks, we monitor client IP addresses. However, this is done with utmost respect for privacy:</p>
+      <p>To protect the system against enumeration attacks, we enforce IP-based rate limiting:</p>
       <ul>
-          <li>Client IP addresses are temporarily logged into a highly secure, distributed key-value store.</li>
-          <li>This data is used solely to enforce our anti-abuse rate limits (a maximum of 10 requests per minute).</li>
-          <li>The IP data is instantly and automatically discarded after the rolling window expires.</li>
+          <li>Client IP addresses are stored in a PostgreSQL rate-limiting table alongside a request counter and window timestamp.</li>
+          <li>This data is used solely to enforce our anti-abuse rate limit (a maximum of 10 requests per 60-second window per IP). There are no permanent IP blocks.</li>
+          <li>IP records are not discarded instantly when the 60-second window expires; records older than approximately one hour are purged opportunistically only when a later verification request arrives.</li>
       </ul>
       <h2>4. Third-Party Sharing</h2>
       <p>We do not sell, trade, or otherwise transfer any data to outside parties. The verification results are provided strictly to the user initiating the query.</p>
@@ -1192,7 +1192,7 @@ const LEGAL_PAGES = {
           <li>Certificate ID enumeration attacks (guessing IDs systematically).</li>
           <li>Attempting to bypass the security headers or rate-limiting infrastructure.</li>
       </ul>
-      <p><strong>Note:</strong> The system actively enforces rate limiting. Exceeding the standard request threshold will result in automated, permanent IP blocks.</p>
+      <p><strong>Note:</strong> The system actively enforces rate limiting (10 requests per 60-second window per IP). Exceeding this threshold temporarily blocks further verification requests with an HTTP 429 response until the 60-second window resets; there are no permanent IP blocks.</p>
 
       <h2>5. Limitation of Liability</h2>
       <p>Under no circumstances shall the developers or the CR&amp;PC be liable for any direct, indirect, incidental, or consequential damages resulting from the use or inability to use this verification service or the data provided herein.</p>

@@ -25,14 +25,14 @@ Employers, recruiters, and students can instantly verify the authenticity of cer
 ## Features
 
 - **Instant verification** – Enter a certificate ID or scan a QR code to verify records in real-time.
-- **Zero-knowledge architecture** – Plain-text certificate IDs are never stored or logged in the database; lookups use PBKDF2-hashed keys.
-- **Rate-limited & abuse-protected** – Database-level atomic IP-based rate limiting (10 requests/minute per IP) and strict CORS validation prevent brute-force attacks.
+- **Hashed-key lookup architecture** – Plain-text certificate IDs are not stored in the database; lookups use 100,000-iteration PBKDF2-SHA-256 hashed keys and Row Level Security blocks public table reads. Candidate names, programmes, issue dates, and statuses are stored in plain text for exact-match verification responses.
+- **Rate-limited & abuse-protected** – Database-level atomic IP-based rate limiting (10 requests per 60-second window per IP; no permanent IP blocks) and strict CORS validation help prevent brute-force enumeration.
 - **Automated Keep-Alive** – Scheduled cron job pings the database daily via an authenticated endpoint to prevent free-tier instance idling or cold starts.
 - **Secure by default** – CSP, HSTS, X-Frame-Options, no-referrer, and permissions policies configured globally via `vercel.json`.
 - **Completely free to run** – Built using services with generous free tiers (Vercel serverless + Supabase).
 - **Mobile-first responsive design** – Sleek, modern interface styled with vanilla CSS, supporting mobile, tablet, and desktop viewports.
 - **No cookies or user tracking** – Privacy-first design with zero analytics trackers, third-party cookies, or profiling.
-- **Self-service QR support** – Deep linking support via `?id=CRC-...` for automatic scanning and verification.
+- **Self-service QR support** – Deep linking support via `?id=CRC-...` for automatic scanning and verification (note: `?id=` query parameters can appear in hosting HTTP request logs).
 
 ---
 
@@ -67,7 +67,7 @@ Employers, recruiters, and students can instantly verify the authenticity of cer
 
 ## How It Works
 
-1. **User Input:** A user enters a certificate ID (format: `CRC-YYYYMMDD-XXX` with 3–5 suffix characters) or opens the page via a QR code with `?id=CRC-...`.
+1. **User Input:** A user enters a certificate ID (format: `CRC-YYYYMMDD-XXX` with 3–5 suffix characters; new certificates should use random 5-character suffixes) or opens the page via a QR code with `?id=CRC-...`.
 2. **API Verification Request:** The frontend issues a `POST` request to `/api/verify` containing the certificate ID.
 3. **Serverless Execution:**
    - Validates the request origin against allowed CORS origins.
@@ -136,9 +136,9 @@ Employers, recruiters, and students can instantly verify the authenticity of cer
 | `issued_on`  | `TEXT`      | Issue date (e.g., `YYYY-MM-DD` or ISO string)                |
 | `status`     | `TEXT`      | Verification status (`Valid` or `Verified`, case-insensitive, are active; any other value such as `Revoked` or `Expired` is treated as inactive) |
 
-### `increment_rate_limit` RPC Function (PostgreSQL)
+### `increment_rate_limit` RPC Function & `rate_limits` Table (PostgreSQL)
 
-Rate limiting is handled directly in PostgreSQL to ensure atomic counter increments and window expiration per client IP address.
+Rate limiting is handled directly in PostgreSQL (`public.rate_limits` table + `increment_rate_limit` RPC) to enforce atomic counter increments (10 requests per 60-second window per IP). There are no permanent IP blocks. Client IP rows are not discarded immediately when the 60-second window ends; rows older than 1 hour are purged opportunistically only when a subsequent verification request arrives.
 
 ---
 
@@ -159,7 +159,7 @@ Configure the following environment variables in your Vercel project settings or
 ## Security
 
 - **Strict Security Headers:** `Content-Security-Policy`, `Strict-Transport-Security`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, and `Permissions-Policy` are enforced globally via `vercel.json`.
-- **Zero-Knowledge Data Storage:** Plain-text certificate IDs never touch the database or server logs; all lookups are performed using 100,000-iteration PBKDF2-SHA-256 hashes.
+- **Hashed-Key Storage (Qualified Privacy):** Plain-text certificate IDs are not stored in the database; lookups are performed using 100,000-iteration PBKDF2-SHA-256 hashes and RLS prevents public table dumps. Candidate names, programmes, issue dates, and statuses are stored in plain text in PostgreSQL and returned only on exact-ID matches. Because `?id=CRC-...` QR links place the Certificate ID in the URL query string, hosting/edge HTTP request logs may still record those URLs.
 - **Timing-Safe Cron Authentication:** The `/api/keep-alive` endpoint uses `crypto.timingSafeEqual` to prevent timing attacks on authorization headers.
 - **No Inline Event Handlers:** Client scripts attach handlers via `addEventListener` to maintain full CSP compatibility (`'unsafe-inline'` avoided in script execution).
 - **Asynchronous Hashing:** Password-based key derivation (PBKDF2) runs via Node.js's asynchronous libuv pool without blocking event loop concurrency.
