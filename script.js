@@ -1015,6 +1015,12 @@ function renderRecordNotFound(displayId, customMessage) {
       <button id="back-to-search-btn" class="btn-primary" style="background: #f1f5f9; color: var(--brand-navy); border: none;">
         Back to Search
       </button>
+      <a href="mailto:crcdmu.manipur@gmail.com?subject=Certificate%20Verification%20Help" class="help-box mailto-fallback">
+        <div>
+          <strong>Need Help? Click here</strong>
+          <p>If you think this is an error, please contact the University Placement Cell.</p>
+        </div>
+      </a>
     </div>
   `;
   
@@ -1091,10 +1097,12 @@ function resetSearch() {
 
 // Mailto logic: opens default mail app on mobile, Gmail in a new tab on desktop
 if (typeof document !== 'undefined') {
-document.querySelectorAll('a.mailto-fallback').forEach(link => {
-  link.addEventListener('click', function(e) {
+  document.addEventListener('click', (e) => {
+    const link = e.target.closest('a.mailto-fallback');
+    if (!link) return;
+
     e.preventDefault();
-    const href = this.getAttribute('href');
+    const href = link.getAttribute('href');
     if (!href || !href.startsWith('mailto:')) return;
 
     const mailto = href.substring(7);
@@ -1116,7 +1124,6 @@ document.querySelectorAll('a.mailto-fallback').forEach(link => {
       window.open(gmailUrl, '_blank', 'noopener,noreferrer');
     }
   });
-});
 }
 
 // Legal Pages Configuration (Client-side view without reloading)
