@@ -53,60 +53,31 @@ function validateCertificateId(certificateId) {
   return { valid: true, cleanId };
 }
 
-// SSRF Guard: prevent querying internal/private networks
-function isSafeExternalUrl(rawUrl) {
+// SSRF Guard: strict exact-hostname allowlist for QR redirect resolution
+const ALLOWED_QR_HOSTS = new Set(['q.me-qr.com']);
+
+function isAllowedQrUrl(rawUrl) {
   try {
     const parsed = new URL(rawUrl);
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
-    
+    if (parsed.username || parsed.password) return false;
+
     // Only allow standard web ports
-    if (parsed.port && parsed.port !== '80' && parsed.port !== '443') return false;
-
-    // Normalize hostname: lowercase and strip IPv6 bracket notation if present
-    let hostname = parsed.hostname.toLowerCase();
-    if (hostname.startsWith('[') && hostname.endsWith(']')) {
-      hostname = hostname.slice(1, -1);
+    if (parsed.port) {
+      if (parsed.protocol === 'http:' && parsed.port !== '80') return false;
+      if (parsed.protocol === 'https:' && parsed.port !== '443') return false;
     }
 
-    // Check for loopback, local, and unspecified hostnames
-    if (
-      hostname === 'localhost' ||
-      hostname.endsWith('.localhost') ||
-      hostname === '127.0.0.1' ||
-      hostname === '0.0.0.0' ||
-      hostname === '::1' ||
-      hostname === '::' ||
-      hostname.startsWith('::ffff:')
-    ) {
-      return false;
-    }
-
-    // Block IPv4 private ranges and link-local (10.x, 172.16-31.x, 192.168.x, 169.254.x, 127.x, 0.x)
-    if (
-      /^10\./.test(hostname) ||
-      /^172\.(1[6-9]|2[0-9]|3[0-1])\./.test(hostname) ||
-      /^192\.168\./.test(hostname) ||
-      /^169\.254\./.test(hostname) ||
-      /^127\./.test(hostname) ||
-      /^0\./.test(hostname)
-    ) {
-      return false;
-    }
-
-    // Block IPv6 unique local (fc00::/7) and link-local (fe80::/10)
-    if (/^f[cd][0-9a-f]{2}:/i.test(hostname) || /^fe80:/i.test(hostname)) {
-      return false;
-    }
-
-    return true;
+    const hostname = parsed.hostname.toLowerCase();
+    return ALLOWED_QR_HOSTS.has(hostname);
   } catch {
     return false;
   }
 }
 
-// Resolver for dynamic/redirect QR URLs (e.g. q.me-qr.com, bit.ly, etc.)
-// Uses manual redirect handling, per-hop SSRF validation, and size-bounded body reading.
-async function resolveRedirectQrUrl(rawUrl) {
+// Resolver for allowlisted dynamic/redirect QR URLs (e.g. q.me-qr.com)
+// Uses manual redirect handling, per-hop exact-hostname allowlist validation, and size-bounded body reading.
+async function resolveRedirectQrUrl(rawUrl, fetchFn = fetch) {
   const directMatch = rawUrl.match(CERT_ID_REGEX) || rawUrl.match(/CRC-\d{8}-[A-Z0-9]{3,5}/i);
   if (directMatch) return directMatch[0].toUpperCase();
 
@@ -114,10 +85,10 @@ async function resolveRedirectQrUrl(rawUrl) {
   const MAX_HOPS = 3;
 
   for (let hop = 0; hop < MAX_HOPS; hop++) {
-    if (!isSafeExternalUrl(currentUrl)) return null;
+    if (!isAllowedQrUrl(currentUrl)) return null;
 
     try {
-      const response = await fetch(currentUrl, {
+      const response = await fetchFn(currentUrl, {
         headers: {
           'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
           'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'
@@ -135,7 +106,7 @@ async function resolveRedirectQrUrl(rawUrl) {
         const locMatch = location.match(/CRC-\d{8}-[A-Z0-9]{3,5}/i);
         if (locMatch) return locMatch[0].toUpperCase();
 
-        // Resolve relative or absolute URL against current URL
+        // Resolve relative or absolute URL against current URL; next loop checks allowlist before fetching
         try {
           const nextUrl = new URL(location, currentUrl).href;
           currentUrl = nextUrl;
@@ -161,8 +132,10 @@ async function resolveRedirectQrUrl(rawUrl) {
         while (totalBytes < 65536) {
           const { done, value } = await reader.read();
           if (done) break;
-          totalBytes += value.length;
-          textContent += decoder.decode(value, { stream: true });
+          const remaining = 65536 - totalBytes;
+          const slice = value.length > remaining ? value.subarray(0, remaining) : value;
+          totalBytes += slice.length;
+          textContent += decoder.decode(slice, { stream: true });
           const streamMatch = textContent.match(/CRC-\d{8}-[A-Z0-9]{3,5}/i);
           if (streamMatch) {
             reader.cancel();
@@ -192,7 +165,7 @@ async function generateHash(certificateId, secret) {
 }
 
 // Main Handler
-module.exports = async function handler(req, res) {
+async function handler(req, res, deps = {}) {
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
   res.setHeader('Pragma', 'no-cache');
   res.setHeader('Expires', '0');
@@ -203,13 +176,13 @@ module.exports = async function handler(req, res) {
     return res.status(405).json({ success: false, message: 'Method Not Allowed.' });
   }
 
-  const effectiveSecret = process.env.SECRET_SALT || process.env.SECRET_KEY || SECRET_KEY;
+  const effectiveSecret = deps.secret || process.env.SECRET_SALT || process.env.SECRET_KEY || SECRET_KEY;
   if (!effectiveSecret || effectiveSecret.length < 32) {
     console.error('SECRET_KEY missing or too short');
     return res.status(500).json({ success: false, message: 'Service temporarily unavailable.' });
   }
 
-  const supabase = getSupabase();
+  const supabase = deps.supabase || getSupabase();
   if (!supabase) {
     console.error('Supabase credentials missing');
     return res.status(500).json({ success: false, message: 'Database service configuration error.' });
@@ -258,9 +231,9 @@ module.exports = async function handler(req, res) {
   const { certificateId } = body;
   let validation = validateCertificateId(certificateId);
 
-  // If initial regex validation failed, check if certificateId is a QR link / redirect URL (e.g. q.me-qr.com)
+  // If initial regex validation failed, check if certificateId is an allowlisted QR link / redirect URL
   if (!validation.valid && typeof certificateId === 'string' && /^https?:\/\//i.test(certificateId.trim())) {
-    const resolvedId = await resolveRedirectQrUrl(certificateId.trim());
+    const resolvedId = await resolveRedirectQrUrl(certificateId.trim(), deps.fetch);
     if (resolvedId) {
       validation = validateCertificateId(resolvedId);
     }
@@ -345,5 +318,14 @@ module.exports = async function handler(req, res) {
     cleanId: validation.cleanId,
     qrSvg 
   });
-};
+}
+
+handler.ALLOWED_QR_HOSTS = ALLOWED_QR_HOSTS;
+handler.validateCertificateId = validateCertificateId;
+handler.isAllowedQrUrl = isAllowedQrUrl;
+handler.resolveRedirectQrUrl = resolveRedirectQrUrl;
+handler.generateHash = generateHash;
+handler.validateCORS = validateCORS;
+
+module.exports = handler;
 
