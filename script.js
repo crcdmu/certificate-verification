@@ -1,12 +1,15 @@
 // Disable browser scroll restoration
-if ('scrollRestoration' in history) {
+if (typeof history !== 'undefined' && 'scrollRestoration' in history) {
   history.scrollRestoration = 'manual';
 }
-window.scrollTo(0, 0);
+if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+  window.scrollTo(0, 0);
+}
 
 // Global reference to active verified certificate ID
 let currentVerifiedId = '';
 
+if (typeof document !== 'undefined') {
 document.addEventListener('DOMContentLoaded', () => {
   const verifyForm = document.getElementById('verify-form');
   const statusDisplay = document.getElementById('status-message');
@@ -643,6 +646,21 @@ document.addEventListener('DOMContentLoaded', () => {
     document.body.removeChild(tempInput);
   }
 });
+}
+
+function isCertificateStatusActive(status) {
+  if (typeof status !== 'string') return false;
+  const normalized = status.trim().toLowerCase();
+  return normalized === 'valid' || normalized === 'verified';
+}
+
+function mapCertificateStatus(status) {
+  const label = typeof status === 'string' && status.trim() ? status.trim() : 'Inactive';
+  return {
+    label,
+    active: isCertificateStatusActive(status)
+  };
+}
 
 // Smooth Scroll Animation
 function smoothScrollTo(targetPosition, duration) {
@@ -774,8 +792,7 @@ function renderVerificationSuccess(studentData, certId, qrSvg) {
   const dateElem = document.getElementById('vd-date');
   if (dateElem) dateElem.textContent = studentData.issuedOn || '';
 
-  const rawStatus = (studentData.status || 'Valid').trim();
-  const isRecordValid = rawStatus.toLowerCase() === 'valid';
+  const { label: rawStatus, active: isRecordValid } = mapCertificateStatus(studentData.status);
 
   const statusElem = document.getElementById('vd-status');
   if (statusElem) {
@@ -953,6 +970,7 @@ function resetSearch() {
 }
 
 // Mailto logic: opens default mail app on mobile, Gmail in a new tab on desktop
+if (typeof document !== 'undefined') {
 document.querySelectorAll('a.mailto-fallback').forEach(link => {
   link.addEventListener('click', function(e) {
     e.preventDefault();
@@ -979,6 +997,7 @@ document.querySelectorAll('a.mailto-fallback').forEach(link => {
     }
   });
 });
+}
 
 // Legal Pages Configuration (Client-side view without reloading)
 const LEGAL_PAGES = {
@@ -1250,4 +1269,11 @@ function initTheme() {
   // Apply current theme on load
   const initialTheme = document.documentElement.getAttribute('data-theme') || getPreferredTheme();
   applyTheme(initialTheme, false);
+}
+
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = {
+    isCertificateStatusActive,
+    mapCertificateStatus
+  };
 }

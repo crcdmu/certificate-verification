@@ -134,7 +134,7 @@ Employers, recruiters, and students can instantly verify the authenticity of cer
 | `name`       | `TEXT`      | Student / Candidate Full Name                                |
 | `programme`  | `TEXT`      | Training or internship programme                             |
 | `issued_on`  | `TEXT`      | Issue date (e.g., `YYYY-MM-DD` or ISO string)                |
-| `status`     | `TEXT`      | Verification status (e.g. `Verified`)                        |
+| `status`     | `TEXT`      | Verification status (`Valid` or `Verified`, case-insensitive, are active; any other value such as `Revoked` or `Expired` is treated as inactive) |
 
 ### `increment_rate_limit` RPC Function (PostgreSQL)
 

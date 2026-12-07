@@ -9,7 +9,7 @@ CREATE TABLE IF NOT EXISTS public.certificates (
     name TEXT NOT NULL,                  -- Candidate full name
     programme TEXT NOT NULL,             -- Training / Internship programme
     issued_on TEXT NOT NULL,             -- Issue date string (e.g. 'June 2026')
-    status TEXT NOT NULL DEFAULT 'Valid' -- 'Valid', 'Revoked', 'Expired', etc.
+    status TEXT NOT NULL DEFAULT 'Valid' -- 'Valid' or 'Verified' (active, case-insensitive); any other value (e.g. 'Revoked', 'Expired') is inactive
 );
 
 -- 2. Lightweight Keep-Alive Ping Function
