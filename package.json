@@ -12,6 +12,7 @@
   "dependencies": {
     "@supabase/supabase-js": "^2.39.0",
     "express": "^5.2.1",
+    "jsqr": "^1.4.0",
     "qrcode": "^1.5.4"
   }
 }

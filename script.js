@@ -386,8 +386,11 @@ document.addEventListener('DOMContentLoaded', () => {
 
   let activeStream = null;
   let qrScanActive = false;
+  let activeScanSession = 0;
   let currentFacingMode = 'environment';
   let barcodeDetector = null;
+  let qrDecodeCanvas = null;
+  let qrDecodeCtx = null;
 
   if ('BarcodeDetector' in window) {
     try {
@@ -397,8 +400,52 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   }
 
+  const decodeQrWithJsQr = (source, srcWidth, srcHeight) => {
+    if (typeof window.jsQR !== 'function' || !srcWidth || !srcHeight) {
+      return null;
+    }
+
+    const maxDim = 1200;
+    const scale = Math.min(1, maxDim / Math.max(srcWidth, srcHeight));
+    const targetWidth = Math.max(1, Math.round(srcWidth * scale));
+    const targetHeight = Math.max(1, Math.round(srcHeight * scale));
+
+    if (!qrDecodeCanvas) {
+      qrDecodeCanvas = document.createElement('canvas');
+      qrDecodeCtx = qrDecodeCanvas.getContext('2d', { willReadFrequently: true });
+    }
+    if (!qrDecodeCtx) return null;
+
+    if (qrDecodeCanvas.width !== targetWidth || qrDecodeCanvas.height !== targetHeight) {
+      qrDecodeCanvas.width = targetWidth;
+      qrDecodeCanvas.height = targetHeight;
+    }
+
+    qrDecodeCtx.drawImage(source, 0, 0, targetWidth, targetHeight);
+    const imageData = qrDecodeCtx.getImageData(0, 0, targetWidth, targetHeight);
+    const result = window.jsQR(imageData.data, imageData.width, imageData.height, {
+      inversionAttempts: 'attemptBoth'
+    });
+    return result && result.data ? result.data : null;
+  };
+
+  const loadImageFallback = (file) => new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      resolve(img);
+    };
+    img.onerror = (err) => {
+      URL.revokeObjectURL(url);
+      reject(err);
+    };
+    img.src = url;
+  });
+
   const stopScanner = () => {
     qrScanActive = false;
+    activeScanSession++;
     if (activeStream) {
       activeStream.getTracks().forEach(track => track.stop());
       activeStream = null;
@@ -446,6 +493,9 @@ document.addEventListener('DOMContentLoaded', () => {
       if (qrFeedback) qrFeedback.textContent = 'Accessing camera...';
       if (qrModal && !qrModal.open) qrModal.showModal();
 
+      qrScanActive = false;
+      const sessionId = ++activeScanSession;
+
       if (activeStream) {
         activeStream.getTracks().forEach(track => track.stop());
       }
@@ -462,25 +512,50 @@ document.addEventListener('DOMContentLoaded', () => {
       if (switchCamBtn) switchCamBtn.style.display = 'inline-flex';
       qrScanActive = true;
 
-      if (barcodeDetector) {
+      const hasJsQrFallback = typeof window.jsQR === 'function';
+
+      if (barcodeDetector || hasJsQrFallback) {
         if (qrFeedback) qrFeedback.textContent = 'Align certificate QR code within frame';
-        const scanFrame = async () => {
-          if (!qrScanActive || !qrVideo || qrVideo.readyState < 2) {
-            if (qrScanActive) requestAnimationFrame(scanFrame);
+        let lastJsQrScanTime = 0;
+
+        const scanFrame = async (now) => {
+          if (!qrScanActive || sessionId !== activeScanSession) return;
+          if (!qrVideo || qrVideo.readyState < 2 || !qrVideo.videoWidth || !qrVideo.videoHeight) {
+            requestAnimationFrame(scanFrame);
             return;
           }
 
-          try {
-            const barcodes = await barcodeDetector.detect(qrVideo);
-            if (barcodes && barcodes.length > 0 && barcodes[0].rawValue) {
-              processDetectedQr(barcodes[0].rawValue);
-              return;
+          if (barcodeDetector) {
+            try {
+              const barcodes = await barcodeDetector.detect(qrVideo);
+              if (barcodes && barcodes.length > 0 && barcodes[0].rawValue) {
+                processDetectedQr(barcodes[0].rawValue);
+                return;
+              }
+            } catch (err) {
+              // Native BarcodeDetector failed on this engine; fall back to jsQR if available
+              if (hasJsQrFallback) {
+                barcodeDetector = null;
+              }
             }
-          } catch (err) {
-            // Frame skip
           }
 
-          if (qrScanActive) requestAnimationFrame(scanFrame);
+          if (!barcodeDetector && hasJsQrFallback && now - lastJsQrScanTime >= 150) {
+            lastJsQrScanTime = now;
+            try {
+              const decoded = decodeQrWithJsQr(qrVideo, qrVideo.videoWidth, qrVideo.videoHeight);
+              if (decoded) {
+                processDetectedQr(decoded);
+                return;
+              }
+            } catch (err) {
+              // Frame skip
+            }
+          }
+
+          if (qrScanActive && sessionId === activeScanSession) {
+            requestAnimationFrame(scanFrame);
+          }
         };
         requestAnimationFrame(scanFrame);
       } else {
@@ -523,17 +598,57 @@ document.addEventListener('DOMContentLoaded', () => {
       const file = e.target.files?.[0];
       if (!file) return;
 
-      if (!barcodeDetector) {
+      const hasJsQrFallback = typeof window.jsQR === 'function';
+      if (!barcodeDetector && !hasJsQrFallback) {
         showToast('Image scanning not supported on this browser. Please enter ID.');
+        e.target.value = '';
         return;
       }
 
+      let bitmap = null;
       try {
         if (qrFeedback) qrFeedback.textContent = 'Analyzing image...';
-        const bitmap = await createImageBitmap(file);
-        const barcodes = await barcodeDetector.detect(bitmap);
-        if (barcodes && barcodes.length > 0 && barcodes[0].rawValue) {
-          processDetectedQr(barcodes[0].rawValue);
+        let imageSource = null;
+        let srcWidth = 0;
+        let srcHeight = 0;
+
+        if (typeof createImageBitmap === 'function') {
+          try {
+            bitmap = await createImageBitmap(file);
+            imageSource = bitmap;
+            srcWidth = bitmap.width;
+            srcHeight = bitmap.height;
+          } catch {
+            bitmap = null;
+          }
+        }
+
+        if (!imageSource) {
+          const img = await loadImageFallback(file);
+          imageSource = img;
+          srcWidth = img.naturalWidth || img.width;
+          srcHeight = img.naturalHeight || img.height;
+        }
+
+        let detectedValue = null;
+
+        if (barcodeDetector) {
+          try {
+            const barcodes = await barcodeDetector.detect(imageSource);
+            if (barcodes && barcodes.length > 0 && barcodes[0].rawValue) {
+              detectedValue = barcodes[0].rawValue;
+            }
+          } catch (err) {
+            console.warn('Native BarcodeDetector image decode fallback:', err);
+          }
+        }
+
+        if (!detectedValue && hasJsQrFallback) {
+          detectedValue = decodeQrWithJsQr(imageSource, srcWidth, srcHeight);
+        }
+
+        if (detectedValue) {
+          processDetectedQr(detectedValue);
         } else {
           if (qrFeedback) qrFeedback.textContent = 'No QR code found in image. Please try another image.';
           showToast('No QR code detected in image.');
@@ -541,6 +656,11 @@ document.addEventListener('DOMContentLoaded', () => {
       } catch (err) {
         console.error('File QR decode error:', err);
         showToast('Could not process image.');
+      } finally {
+        if (bitmap && typeof bitmap.close === 'function') {
+          bitmap.close();
+        }
+        e.target.value = '';
       }
     });
   }
