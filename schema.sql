@@ -71,6 +71,35 @@ CREATE TABLE IF NOT EXISTS public.rate_limits (
     first_request TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- Non-destructive migration for existing deployments with legacy column names
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = 'public' AND table_name = 'rate_limits' AND column_name = 'request_count'
+    ) AND NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = 'public' AND table_name = 'rate_limits' AND column_name = 'count'
+    ) THEN
+        ALTER TABLE public.rate_limits RENAME COLUMN request_count TO count;
+    END IF;
+
+    IF EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = 'public' AND table_name = 'rate_limits' AND column_name = 'last_request'
+    ) AND NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = 'public' AND table_name = 'rate_limits' AND column_name = 'first_request'
+    ) THEN
+        ALTER TABLE public.rate_limits RENAME COLUMN last_request TO first_request;
+    END IF;
+END
+$$;
+
+ALTER TABLE public.rate_limits
+    ADD COLUMN IF NOT EXISTS count INT NOT NULL DEFAULT 1,
+    ADD COLUMN IF NOT EXISTS first_request TIMESTAMPTZ NOT NULL DEFAULT now();
+
 CREATE INDEX IF NOT EXISTS idx_rate_limits_first_request
     ON public.rate_limits (first_request);
 
