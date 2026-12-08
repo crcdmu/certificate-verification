@@ -2,18 +2,27 @@
   "name": "certificate-verification",
   "version": "2.1.0",
   "private": true,
+  "type": "module",
   "engines": {
     "node": ">=20.6.0"
   },
   "scripts": {
-    "start": "node server.js",
-    "dev": "node server.js",
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
     "test": "node --test"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.39.0",
-    "express": "^5.2.1",
     "jsqr": "^1.4.0",
-    "qrcode": "^1.5.4"
+    "next": "^16.5.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "typescript": "^7.0.2"
   }
 }

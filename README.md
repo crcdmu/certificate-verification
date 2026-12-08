@@ -12,7 +12,7 @@ Employers, recruiters, and students can instantly verify the authenticity of cer
 - [Features](#features)
 - [Architecture](#architecture)
 - [How It Works](#how-it-works)
-- [Tech Stack (Free Tier)](#tech-stack-free-tier)
+- [Tech Stack](#tech-stack)
 - [Project Structure](#project-structure)
 - [Database Schema & RPC](#database-schema--rpc)
 - [Environment Variables](#environment-variables)
@@ -24,15 +24,14 @@ Employers, recruiters, and students can instantly verify the authenticity of cer
 
 ## Features
 
-- **Instant verification** – Enter a certificate ID or scan a QR code to verify records in real-time.
-- **Hashed-key lookup architecture** – Plain-text certificate IDs are not stored in the database; lookups use 100,000-iteration PBKDF2-SHA-256 hashed keys and Row Level Security blocks public table reads. Candidate names, programmes, issue dates, and statuses are stored in plain text for exact-match verification responses.
-- **Rate-limited & abuse-protected** – Database-level atomic IP-based rate limiting (10 requests per 60-second window per IP; no permanent IP blocks) and strict CORS validation help prevent brute-force enumeration.
-- **Automated Keep-Alive** – Scheduled cron job pings the database daily via an authenticated endpoint to prevent free-tier instance idling or cold starts.
-- **Secure by default** – CSP, HSTS, X-Frame-Options, no-referrer, and permissions policies configured globally via `vercel.json`.
-- **Completely free to run** – Built using services with generous free tiers (Vercel serverless + Supabase).
-- **Mobile-first responsive design** – Sleek, modern interface styled with vanilla CSS, supporting mobile, tablet, and desktop viewports.
-- **No cookies or user tracking** – Privacy-first design with zero analytics trackers, third-party cookies, or profiling.
-- **Self-service QR support** – Deep linking support via `?id=CRC-...` for automatic scanning and verification (note: `?id=` query parameters can appear in hosting HTTP request logs).
+- **Instant verification** – Enter a Certificate ID (`CRC-YYYYMMDD-XXX[XX]`) or scan a QR code via camera or image upload to verify records in real-time.
+- **Compact & legacy QR compatibility** – Supports compact Version 2 QR links (`/[code]`), direct `?id=CRC-...` links, raw Certificate IDs, and allowlisted `q.me-qr.com` dynamic QR redirects.
+- **Zero-dependency QR Studio (`/qr`)** – Generates low-density SVG and PNG QR codes directly in the app without third-party redirects or expiry.
+- **Protected Admin Console (`/admin`)** – Password-gated administration dashboard with 30-minute HMAC-signed HTTP-only sessions, certificate CRUD with mandatory `"confirm"` safeguards, QR generation, and persistent edit history (`certificate_history`).
+- **Hashed-key lookup architecture** – Primary keys use 100,000-iteration PBKDF2-SHA-256 hashes; Row Level Security blocks public table reads so anonymous lookups go strictly through `get_certificate_by_hash()`.
+- **Rate-limited & abuse-protected** – Atomic PostgreSQL IP rate limiting (10 requests per 60-second window per IP) on verification and admin login, plus origin/CORS validation.
+- **Automated Keep-Alive** – Scheduled Vercel Cron job pings the database daily via `/api/keep-alive` with timing-safe bearer token verification.
+- **Security headers & theme support** – Security headers (`Content-Security-Policy`, `Strict-Transport-Security`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Permissions-Policy`) configured in `next.config.ts`, with persistent light/dark theme support and print-ready verification statements.
 
 ---
 
@@ -42,62 +41,55 @@ Employers, recruiters, and students can instantly verify the authenticity of cer
 [ Browser / QR Code Scanner ]
               │
               ▼
-    [ Vercel Static Hosting ]
-  ├── index.html, privacy.html, terms.html
-  ├── style.css & script.js
-  └── Assets (logos, favicon, background)
+   [ Next.js App Router (Vercel) ]
+  ├── /                (VerificationPortal + QrScannerModal)
+  ├── /[code]          (Compact QR code -> /?id=CRC-... redirect)
+  ├── /qr              (Standalone QR Generator)
+  ├── /admin           (Admin Console: CRUD, QR Studio, Edit History)
+  └── /privacy, /terms (Legal pages)
               │
-      ┌───────┴────────────────────────┐
-      │ (POST /api/verify)             │ (GET /api/keep-alive via Vercel Cron)
-      ▼                                ▼
-[ /api/verify ]                 [ /api/keep-alive ]
-  ├── CORS & Input Validation     ├── Timing-safe CRON_SECRET auth
-  ├── IP Rate Limiting (RPC)      └── Database ping query
-  ├── Async PBKDF2 Hashing
-  └── Database Query
-              │                                │
-              └───────────────┬────────────────┘
-                              ▼
-                  [ Supabase PostgreSQL ]
-                    ├── certificates table (PBKDF2 hash PK)
-                    └── increment_rate_limit (RPC Function)
+      ┌───────┼──────────────────────────────┐
+      │ (POST /api/verify)     (Admin APIs)  │ (GET /api/keep-alive via Cron)
+      ▼                        ▼             ▼
+[ /api/verify ]        [ /api/admin/* ]  [ /api/keep-alive ]
+  ├── CORS & Validation  ├── HMAC Cookie   ├── Timing-safe CRON_SECRET
+  ├── IP Rate Limit RPC  ├── Service Role  └── ping() RPC
+  ├── PBKDF2 Hashing     └── History Log
+  └── Hash Lookup RPC
+      │                        │             │
+      └────────────────────────┴─────────────┘
+                               ▼
+                   [ Supabase PostgreSQL ]
+                     ├── certificates
+                     ├── rate_limits + increment_rate_limit()
+                     ├── certificate_history
+                     └── get_certificate_by_hash(), ping()
 ```
 
 ---
 
 ## How It Works
 
-1. **User Input:** A user enters a certificate ID (format: `CRC-YYYYMMDD-XXX` with 3–5 suffix characters; new certificates should use random 5-character suffixes) or opens the page via a QR code with `?id=CRC-...`.
-2. **API Verification Request:** The frontend issues a `POST` request to `/api/verify` containing the certificate ID.
-3. **Serverless Execution:**
-   - Validates the request origin against allowed CORS origins.
-   - Validates input structure against format regex `/^CRC-\d{8}-[A-Z0-9]{3,5}$/`.
-   - Calls the `increment_rate_limit` RPC function on Supabase to enforce IP rate limits (10 req/60s).
-   - Generates a non-blocking **PBKDF2-SHA-256** hash (100,000 iterations + secret salt).
-   - Queries the **Supabase `certificates` table** for a record matching the generated hash.
-4. **Display:** The frontend securely renders the verified certificate details (name, programme, issue date, status) or displays a "not found" state.
-5. **Database Keep-Alive:** Vercel Cron triggers `/api/keep-alive` once daily (`0 0 * * *`) with a timing-safe bearer token check to keep the database active and prevent free-tier pauses.
+1. **User Input / QR Scan:** A user enters a Certificate ID (`CRC-YYYYMMDD-XXX` to `CRC-YYYYMMDD-XXXXX`), scans a printed QR code (compact `/[code]`, `?id=CRC-...`, raw ID, or `q.me-qr.com` link), or opens a verification link directly.
+2. **API Verification (`POST /api/verify`):**
+   - Validates request origin against `ALLOWED_ORIGINS`.
+   - Enforces IP rate limiting (10 requests / 60s) via `increment_rate_limit`.
+   - Validates Certificate ID format (`/CRC-\d{8}-[A-Z0-9]{3,5}/`) or resolves allowlisted `q.me-qr.com` redirects (up to 3 hops, 64 KB body cap).
+   - Computes an asynchronous 100,000-iteration **PBKDF2-SHA-256** hash with `SECRET_SALT`.
+   - Calls `get_certificate_by_hash(p_hash)` on Supabase and returns the matched record plus a verification QR SVG.
+3. **Display & Print:** The frontend renders verified details (`Active` for `Valid`/`Verified`, `Inactive` warning for other statuses) with print-ready letterhead formatting and verification QR code.
+4. **Database Keep-Alive:** Vercel Cron triggers `GET /api/keep-alive` daily (`0 0 * * *`) using `CRON_SECRET`.
 
 ---
 
-## Usage
+## Tech Stack
 
-- **Manual Entry:** Navigate to the homepage, enter a Certificate ID (e.g., `CRC-20250812-ABC` or `CRC-20250802-4M2`), and click **Verify**.
-- **QR Scan Deep Link:** Scan a QR code that directly links to the verification page with query parameters:
-  ```
-  https://verification-dmu.vercel.app/?id=CRC-20250802-4M2
-  ```
-
----
-
-## Tech Stack (Free Tier)
-
-| Layer               | Technology                        | Details / Free Tier Capacity                                |
-|---------------------|-----------------------------------|-------------------------------------------------------------|
-| **Hosting & API**   | [Vercel](https://vercel.com)      | Serverless functions, Edge network, Cron jobs, Clean URLs   |
-| **Database & Auth** | [Supabase](https://supabase.com)  | PostgreSQL database, RPC rate limiting, Row-level security  |
-| **Frontend**        | Vanilla (HTML5, CSS3, ES6 JS)     | Zero runtime UI frameworks, fast and lightweight            |
-| **Dependencies**    | `@supabase/supabase-js`           | Only single runtime production dependency                   |
+| Layer               | Technology                                  | Details                                                     |
+|---------------------|---------------------------------------------|-------------------------------------------------------------|
+| **Framework**       | [Next.js 16](https://nextjs.org) + React 19 | App Router, TypeScript, Turbopack, Route Handlers           |
+| **Hosting & Cron**  | [Vercel](https://vercel.com)                | Serverless functions, Edge network, Cron jobs (`vercel.json`) |
+| **Database & RLS**  | [Supabase](https://supabase.com)            | PostgreSQL, RLS, `SECURITY DEFINER` RPCs                    |
+| **Dependencies**    | `@supabase/supabase-js`, `jsqr`             | Supabase client and QR image decoding                       |
 
 ---
 
@@ -105,65 +97,77 @@ Employers, recruiters, and students can instantly verify the authenticity of cer
 
 ```text
 .
-├── api/
-│   ├── keep-alive.js      # Authenticated cron endpoint to prevent database idling
-│   └── verify.js          # Core verification & rate-limiting serverless function
-├── index.html             # Main certificate verification interface
-├── privacy.html           # Privacy policy page
-├── terms.html             # Terms of service page
-├── style.css              # Global styles, variables, dark theme UI, and layout
-├── script.js              # Client-side verification controller, deep linking, & DOM rendering
-├── vercel.json            # Vercel cron configuration, clean URLs, and security headers
-├── package.json           # Node.js dependencies (@supabase/supabase-js)
-├── sitemap.xml            # Search engine sitemap
-├── dmu.svg                # CR&PC website favicon (SVG)
-├── logo.svg               # CR&PC university logo (vector SVG)
-├── background.png         # Subtle texture background asset
-└── README.md              # Project documentation
+├── app/
+│   ├── [code]/page.tsx              # Compact base36 QR path -> /?id= redirect
+│   ├── admin/page.tsx               # Admin Console page (dynamic, noindex)
+│   ├── api/
+│   │   ├── admin/
+│   │   │   ├── certificates/route.ts# Admin CRUD & edit history API
+│   │   │   ├── login/route.ts       # Password verification & HMAC cookie issue
+│   │   │   ├── logout/route.ts      # Session cookie clearing
+│   │   │   └── session/route.ts     # Session validity check
+│   │   ├── keep-alive/route.ts      # Authenticated cron ping endpoint
+│   │   └── verify/route.ts          # Public certificate verification endpoint
+│   ├── privacy/page.tsx             # Privacy Policy page
+│   ├── qr/page.tsx                  # Standalone QR Generator page
+│   ├── terms/page.tsx               # Terms of Use page
+│   ├── globals.css                  # Global, dark-mode, admin, and print styles
+│   ├── layout.tsx                   # Root layout, metadata, theme hydration
+│   └── page.tsx                     # Main verification portal
+├── components/                      # Client & shared UI components
+├── lib/
+│   ├── qr/                          # Zero-dependency QR encoder, SVG, PNG export
+│   ├── state-machines/              # Pure state machines for UI & rate limiting
+│   ├── admin-auth.ts                # Password & HMAC session token helpers
+│   ├── admin-certificates.ts        # Admin CRUD, schema fallbacks, audit logging
+│   ├── server-verification.ts       # PBKDF2 hashing, CORS, /api/verify handler
+│   ├── supabase.ts                  # Anon & service-role Supabase clients
+│   └── verification.ts              # Validation, compact codes, QR URL resolution
+├── public/                          # Static assets, icons, sitemap.xml
+├── test/                            # Node test runner suites (node --test)
+├── next.config.ts                   # Security headers & Turbopack config
+├── schema.sql                       # PostgreSQL tables, indexes, RPCs, and RLS
+└── vercel.json                      # Vercel Cron schedule
 ```
 
 ---
 
 ## Database Schema & RPC
 
-### `certificates` Table
+Run `schema.sql` in the Supabase SQL Editor to create and migrate all objects:
 
-| Column       | Type        | Description                                                  |
-|--------------|-------------|--------------------------------------------------------------|
-| `id`         | `TEXT` (PK) | PBKDF2-SHA-256 derived hash (hex) of the Certificate ID      |
-| `name`       | `TEXT`      | Student / Candidate Full Name                                |
-| `programme`  | `TEXT`      | Training or internship programme                             |
-| `issued_on`  | `TEXT`      | Issue date (e.g., `YYYY-MM-DD` or ISO string)                |
-| `status`     | `TEXT`      | Verification status (`Valid` or `Verified`, case-insensitive, are active; any other value such as `Revoked` or `Expired` is treated as inactive) |
-
-### `increment_rate_limit` RPC Function & `rate_limits` Table (PostgreSQL)
-
-Rate limiting is handled directly in PostgreSQL (`public.rate_limits` table + `increment_rate_limit` RPC) to enforce atomic counter increments (10 requests per 60-second window per IP). There are no permanent IP blocks. Client IP rows are not discarded immediately when the 60-second window ends; rows older than 1 hour are purged opportunistically only when a subsequent verification request arrives.
+- **`public.certificates`**: `id` (`TEXT` PK, PBKDF2-SHA-256 hex), `cert_id`, `name`, `programme`, `term`, `issued_on`, `status`, `notes`, `qr_svg`, `updated_at`.
+- **`public.rate_limits`**: `ip` (`TEXT` PK), `count`, `first_request` (indexed, purged opportunistically after 1 hour).
+- **`public.certificate_history`**: Immutable admin audit log (`created`, `updated`, `deleted`) with `changes` diffs and `snapshot` JSONB.
+- **RPCs (`SECURITY DEFINER`)**: `get_certificate_by_hash(p_hash)`, `increment_rate_limit(client_ip, max_reqs, window_seconds)`, and `ping()`.
 
 ---
 
 ## Environment Variables
 
-Configure the following environment variables in your Vercel project settings or `.env.local`:
+Configure the following variables in `.env.local` or Vercel project settings (see `.env.example`):
 
-| Variable Name        | Required | Description                                                         |
-|----------------------|----------|---------------------------------------------------------------------|
-| `SUPABASE_URL`       | Yes      | Your Supabase project URL (`https://xyz.supabase.co`)               |
-| `SUPABASE_ANON_KEY`  | Yes      | Your Supabase anon / public API key                                |
-| `SECRET_SALT`        | Yes      | Secret salt for PBKDF2 hashing (minimum 32 characters)             |
-| `ALLOWED_ORIGINS`    | No       | Comma-separated list of allowed CORS origins                        |
-| `CRON_SECRET`        | Yes      | Shared secret token for authenticating Vercel Cron keep-alive pings |
+| Variable Name               | Required | Description                                                                 |
+|-----------------------------|----------|-----------------------------------------------------------------------------|
+| `SUPABASE_URL`              | Yes      | Supabase project URL (`https://xyz.supabase.co`)                            |
+| `SUPABASE_ANON_KEY`         | Yes      | Supabase anon / public API key                                              |
+| `SUPABASE_SERVICE_ROLE_KEY` | For `/admin` | Server-only service role key for admin reads/writes (never expose to client) |
+| `ADMIN_PASSWORD`            | For `/admin` | Server-only password required to unlock `/admin` (no default fallback)      |
+| `ADMIN_SESSION_SECRET`      | No       | Optional dedicated HMAC secret for admin session cookies (defaults to `SECRET_SALT`) |
+| `SECRET_SALT`               | Yes      | Secret salt for PBKDF2 hashing (minimum 32 characters)                      |
+| `ALLOWED_ORIGINS`           | No       | Comma-separated list of allowed CORS origins                                |
+| `CRON_SECRET`               | Yes      | Shared secret token for authenticating Vercel Cron `/api/keep-alive` pings  |
+| `PORT`                      | No       | Local server port (defaults to `3000`)                                      |
 
 ---
 
 ## Security
 
-- **Strict Security Headers:** `Content-Security-Policy`, `Strict-Transport-Security`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, and `Permissions-Policy` are enforced globally via `vercel.json`.
-- **Hashed-Key Storage (Qualified Privacy):** Plain-text certificate IDs are not stored in the database; lookups are performed using 100,000-iteration PBKDF2-SHA-256 hashes and RLS prevents public table dumps. Candidate names, programmes, issue dates, and statuses are stored in plain text in PostgreSQL and returned only on exact-ID matches. Because `?id=CRC-...` QR links place the Certificate ID in the URL query string, hosting/edge HTTP request logs may still record those URLs.
-- **Timing-Safe Cron Authentication:** The `/api/keep-alive` endpoint uses `crypto.timingSafeEqual` to prevent timing attacks on authorization headers.
-- **No Inline Event Handlers:** Client scripts attach handlers via `addEventListener` to maintain full CSP compatibility (`'unsafe-inline'` avoided in script execution).
-- **Asynchronous Hashing:** Password-based key derivation (PBKDF2) runs via Node.js's asynchronous libuv pool without blocking event loop concurrency.
-- **No Client Secrets:** All database keys and cryptographic salts are kept exclusively in serverless environment variables.
+- **Security Headers (`next.config.ts`):** `Content-Security-Policy`, `Strict-Transport-Security`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, and `Permissions-Policy`.
+- **Hashed-Key Storage & RLS:** Primary keys are 100,000-iteration PBKDF2-SHA-256 hashes; direct table reads are revoked from `anon` and lookups run through `get_certificate_by_hash()`.
+- **Fail-Closed Admin Auth:** `/api/admin/login` rejects requests when `ADMIN_PASSWORD` or session secret is unconfigured, enforces IP rate limiting, and issues `HttpOnly`, `SameSite=Lax`, 30-minute HMAC-SHA-256 session cookies.
+- **Safe QR SVG Rendering:** Stored SVGs are validated against a strict static-geometry allowlist before rendering.
+- **Timing-Safe Comparisons:** `crypto.timingSafeEqual` is used for cron bearer tokens, admin passwords (via SHA-256 digests), and session signatures.
 
 ---
 

@@ -1,9 +1,14 @@
 # Local Environment Variables
 .env
-.env.local
+.env*.local
 
 # Node Dependencies
 node_modules/
+
+# Next.js
+.next/
+out/
+next-env.d.ts
 
 # OS Files
 .DS_Store
